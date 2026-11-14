@@ -1,0 +1,75 @@
+# Reusable CI workflow shared by every gadwinn/* package.
+#
+# Usage, in <package>/.github/workflows/ci.yml:
+#
+#   jobs:
+#     ci:
+#       uses: Gadwinn/.github/.github/workflows/php-package.yml@main
+#       with:
+#         extensions: gd, imagick   # optional
+name: PHP package
+
+on:
+  workflow_call:
+    inputs:
+      extensions:
+        description: Extra PHP extensions to install (comma separated).
+        type: string
+        default: ''
+      php-versions:
+        description: JSON array of PHP versions to test.
+        type: string
+        default: '["8.3", "8.4", "8.5"]'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ${{ fromJSON(inputs.php-versions) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ inputs.extensions }}
+          coverage: none
+          tools: composer:v2
+
+      - name: Validate composer.json
+        run: composer validate --strict --no-check-lock
+
+      - name: Determine composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache composer dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: php-${{ matrix.php }}-composer-${{ hashFiles('composer.json') }}
+          restore-keys: |
+            php-${{ matrix.php }}-composer-
+
+      # "update" rather than "install": a library is tested against the newest
+      # dependencies each PHP version allows, not against a committed lock file.
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: PHP_CodeSniffer
+        run: vendor/bin/phpcs
+
+      - name: PHPStan
+        run: vendor/bin/phpstan analyse --no-progress
+
+      - name: PHPUnit
+        run: vendor/bin/phpunit --no-coverage
